@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SocialApp</title>
+</head>
+<body>
+
+<div id="app"></div>
+
+<script>
+// ========== STATE ==========
+let currentUser = null;
+let currentPage = "feed";
+let currentProfileId = null;
+let currentConversationId = null;
+
+// ========== ROUTER ==========
+function navigate(page, param) {
+  currentPage = page;
+  if (page === "profile") currentProfileId = param;
+  if (page === "messages") currentConversationId = param || null;
+  render();
+}
+
+// ========== API HELPERS ==========
+async function api(method, path, body) {
+  const opts = {
+    method,
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+  };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch("/api" + path, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+
+// ========== INIT ==========
+async function init() {
+  try {
+    const { user } = await api("GET", "/me");
+    currentUser = user;
+  } catch {
+    currentUser = null;
+  }
+  render();
+}
+
+// ========== RENDER ==========
+function render() {
+  const app = document.getElementById("app");
+  if (!currentUser) {
+    app.innerHTML = renderAuth();
+    bindAuth();
+    return;
+  }
+  app.innerHTML = renderLayout();
+  bindNav();
+  renderPage();
+}
+
+function renderAuth() {
+  return `
+    <h1>SocialApp</h1>
+    <div id="auth-section">
+      <h2>Login</h2>
+      <form id="login-form">
+        <label>Email: <input type="email" name="email" required /></label><br/>
+        <label>Password: <input type="password" name="password" required /></label><br/>
+        <button type="submit">Login</button>
+      </form>
+      <p id="login-error" style="color:red"></p>
+
+      <hr/>
+
+      <h2>Register</h2>
+      <form id="register-form">
+        <label>Username: <input type="text" name="username" required /></label><br/>
+        <label>Email: <input type="email" name="email" required /></label><br/>
+        <label>Password: <input type="password" name="password" required /></label><br/>
+        <button type="submit">Register</button>
+      </form>
+      <p id="register-error" style="color:red"></p>
+    </div>
+  `;
+}
+
+function bindAuth() {
+  document.getElementById("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const { user } = await api("POST", "/login", {
+        email: f.email.value,
+        password: f.password.value,
+      });
+      currentUser = user;
+      render();
+    } catch (err) {
+      document.getElementById("login-error").textContent = err.message;
+    }
+  });
+
+  document.getElementById("register-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const { user } = await api("POST", "/register", {
+        username: f.username.value,
+        email: f.email.value,
+        password: f.password.value,
+      });
+      currentUser = user;
+      render();
+    } catch (err) {
+      document.getElementById("register-error").textContent = err.message;
+    }
+  });
+}
+
+function renderLayout() {
+  return `
+    <nav>
+      <strong>SocialApp</strong> |
+      <a href="#" data-page="feed">Feed</a> |
+      <a href="#" data-page="explore">Explore</a> |
+      <a href="#" data-page="notifications">Notifications</a> |
+      <a href="#" data-page="messages">Messages</a> |
+      <a href="#" data-page="profile" data-param="${currentUser.id}">My Profile</a> |
+      <a href="#" data-page="settings">Settings</a> |
+      <a href="#" id="logout-btn">Logout</a>
+      <span> | Logged in as <strong>${currentUser.username}</strong></span>
+    </nav>
+    <hr/>
+    <main id="main-content"></main>
+  `;
+}
+
+function bindNav() {
+  document.querySelectorAll("[data-page]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      navigate(el.dataset.page, el.dataset.param);
+    });
+  });
+  document.getElementById("logout-btn").addEventListener("click", async (e) => {
+    e.preventDefault();
+    await api("POST", "/logout");
+    currentUser = null;
+    render();
+  });
+}
+
+function renderPage() {
+  const main = document.getElementById("main-content");
+  if (currentPage === "feed") { renderFeed(main); return; }
+  if (currentPage === "explore") { renderExplore(main); return; }
+  if (currentPage === "notifications") { renderNotifications(main); return; }
+  if (currentPage === "messages") { renderMessages(main); return; }
+  if (currentPage === "profile") { renderProfile(main, currentProfileId); return; }
+  if (currentPage === "settings") { renderSettings(main); return; }
+}
+
+// ========== FEED ==========
+async function renderFeed(container) {
+  container.innerHTML = "<h2>Feed</h2><p>Loading...</p>";
+
+  let posts = [];
+  try {
+    const data = await api("GET", "/posts?feed=1");
+    posts = data.posts;
+  } catch {}
+
+  container.innerHTML = `
+    <h2>Feed</h2>
+    <h3>Create Post</h3>
+    <form id="post-form">
+      <textarea name="content" rows="4" cols="50" placeholder="What's on your mind?"></textarea><br/>
+      <label>Image URL (optional): <input type="url" name="imageUrl" /></label><br/>
+      <button type="submit">Post</button>
+    </form>
+    <p id="post-error" style="color:red"></p>
+    <hr/>
+    <h3>Your Feed</h3>
+    <div id="posts-list">${renderPostsList(posts)}</div>
+  `;
+
+  document.getElementById("post-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const { post } = await api("POST", "/posts", {
+        content: f.content.value,
+        imageUrl: f.imageUrl.value,
+      });
+      f.reset();
+      const list = document.getElementById("posts-list");
+      list.insertAdjacentHTML("afterbegin", renderSinglePost(post));
+      bindPostActions();
+    } catch (err) {
+      document.getElementById("post-error").textContent = err.message;
+    }
+  });
+
+  bindPostActions();
+}
+
+function renderPostsList(posts) {
+  if (!posts.length) return "<p>No posts yet. Follow people or create a post!</p>";
+  return posts.map(renderSinglePost).join("<hr/>");
+}
+
+function renderSinglePost(post) {
+  return `
+    <div class="post" data-id="${post.id}">
+      <p>
+        <a href="#" class="profile-link" data-uid="${post.userId}"><strong>${post.username}</strong></a>
+        &mdash; ${new Date(post.createdAt).toLocaleString()}
+      </p>
+      <p>${escHtml(post.content)}</p>
+      ${post.imageUrl ? `<p><img src="${escHtml(post.imageUrl)}" alt="post image" width="400" /><br/></p>` : ""}
+      <p>
+        <button class="like-btn" data-id="${post.id}">${post.liked ? "Unlike" : "Like"} (${post.likeCount})</button>
+        <button class="toggle-comments-btn" data-id="${post.id}">Comments (${post.commentCount})</button>
+        ${post.userId === currentUser.id ? `<button class="delete-post-btn" data-id="${post.id}">Delete</button>` : ""}
+      </p>
+      <div id="comments-${post.id}" style="display:none;margin-left:20px">
+        <p>Loading comments...</p>
+      </div>
+    </div>
+  `;
+}
+
+function bindPostActions() {
+  document.querySelectorAll(".like-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        const { liked, count } = await api("POST", `/posts/${btn.dataset.id}/like`);
+        btn.textContent = `${liked ? "Unlike" : "Like"} (${count})`;
+      } catch {}
+    };
+  });
+
+  document.querySelectorAll(".delete-post-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm("Delete this post?")) return;
+      try {
+        await api("DELETE", `/posts/${btn.dataset.id}`);
+        btn.closest(".post").remove();
+      } catch {}
+    };
+  });
+
+  document.querySelectorAll(".toggle-comments-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const div = document.getElementById(`comments-${btn.dataset.id}`);
+      if (div.style.display === "none") {
+        div.style.display = "block";
+        await loadComments(btn.dataset.id, div);
+      } else {
+        div.style.display = "none";
+      }
+    };
+  });
+
+  document.querySelectorAll(".profile-link").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      navigate("profile", el.dataset.uid);
+    });
+  });
+}
+
+async function loadComments(postId, container) {
+  try {
+    const { comments } = await api("GET", `/posts/${postId}/comments`);
+    container.innerHTML = `
+      ${comments.map((c) => `
+        <p>
+          <a href="#" class="profile-link" data-uid="${c.userId}"><strong>${c.username}</strong></a>:
+          ${escHtml(c.content)}
+          <small>(${new Date(c.createdAt).toLocaleString()})</small>
+          ${c.userId === currentUser.id ? `<button class="delete-comment-btn" data-id="${c.id}" data-post="${postId}">x</button>` : ""}
+        </p>
+      `).join("") || "<p>No comments yet.</p>"}
+      <form class="comment-form" data-post="${postId}">
+        <input type="text" name="content" placeholder="Write a comment..." required />
+        <button type="submit">Comment</button>
+      </form>
+    `;
+    container.querySelectorAll(".profile-link").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        navigate("profile", el.dataset.uid);
+      });
+    });
+    container.querySelectorAll(".delete-comment-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        await api("DELETE", `/comments/${btn.dataset.id}`);
+        loadComments(btn.dataset.post, container);
+      };
+    });
+    container.querySelector(".comment-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      await api("POST", `/posts/${postId}/comments`, { content: f.content.value });
+      f.reset();
+      loadComments(postId, container);
+    });
+  } catch {
+    container.innerHTML = "<p>Failed to load comments.</p>";
+  }
+}
+
+// ========== EXPLORE ==========
+async function renderExplore(container) {
+  container.innerHTML = "<h2>Explore</h2><p>Loading...</p>";
+
+  const [postsData, usersData] = await Promise.all([
+    api("GET", "/posts").catch(() => ({ posts: [] })),
+    api("GET", "/users").catch(() => ({ users: [] })),
+  ]);
+
+  container.innerHTML = `
+    <h2>Explore</h2>
+    <h3>Search Users</h3>
+    <input type="text" id="user-search" placeholder="Search by username" />
+    <button id="user-search-btn">Search</button>
+    <div id="user-results"></div>
+    <hr/>
+    <h3>People You May Know</h3>
+    <div id="suggested-users">
+      ${renderUserList(usersData.users.slice(0, 10))}
+    </div>
+    <hr/>
+    <h3>All Posts</h3>
+    <div id="explore-posts">${renderPostsList(postsData.posts)}</div>
+  `;
+
+  document.getElementById("user-search-btn").addEventListener("click", async () => {
+    const q = document.getElementById("user-search").value;
+    const { users } = await api("GET", `/users?q=${encodeURIComponent(q)}`);
+    document.getElementById("user-results").innerHTML = renderUserList(users);
+    bindUserListActions();
+  });
+
+  bindUserListActions();
+  bindPostActions();
+}
+
+function renderUserList(users) {
+  if (!users.length) return "<p>No users found.</p>";
+  return users.map((u) => `
+    <p>
+      <a href="#" class="profile-link" data-uid="${u.id}"><strong>${u.username}</strong></a>
+      ${u.bio ? ` &mdash; ${escHtml(u.bio)}` : ""}
+      (${u.followers.length} followers)
+      <button class="follow-btn" data-id="${u.id}" data-following="${currentUser.following.includes(u.id) ? "1" : "0"}">
+        ${currentUser.following.includes(u.id) ? "Unfollow" : "Follow"}
+      </button>
+    </p>
+  `).join("");
+}
+
+function bindUserListActions() {
+  document.querySelectorAll(".follow-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const { following } = await api("POST", `/users/${btn.dataset.id}/follow`);
+      btn.textContent = following ? "Unfollow" : "Follow";
+      btn.dataset.following = following ? "1" : "0";
+      if (following) {
+        currentUser.following.push(btn.dataset.id);
+      } else {
+        currentUser.following = currentUser.following.filter((id) => id !== btn.dataset.id);
+      }
+    };
+  });
+  document.querySelectorAll(".profile-link").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      navigate("profile", el.dataset.uid);
+    });
+  });
+}
+
+// ========== PROFILE ==========
+async function renderProfile(container, userId) {
+  container.innerHTML = "<h2>Profile</h2><p>Loading...</p>";
+  try {
+    const [userData, postsData] = await Promise.all([
+      api("GET", `/users/${userId}`),
+      api("GET", `/posts?userId=${userId}`),
+    ]);
+    const user = userData.user;
+    const isMe = user.id === currentUser.id;
+    const isFollowing = currentUser.following.includes(user.id);
+
+    container.innerHTML = `
+      <h2>Profile: ${user.username}</h2>
+      ${user.avatar ? `<p><img src="${escHtml(user.avatar)}" alt="avatar" width="100" /></p>` : ""}
+      <p>Bio: ${user.bio ? escHtml(user.bio) : "(no bio)"}</p>
+      <p>Joined: ${new Date(user.createdAt).toLocaleDateString()}</p>
+      <p>Followers: ${user.followers.length} | Following: ${user.following.length}</p>
+      ${!isMe ? `<p><button id="follow-profile-btn" data-id="${user.id}">${isFollowing ? "Unfollow" : "Follow"}</button>
+        <button id="message-profile-btn" data-id="${user.id}">Send Message</button></p>` : ""}
+      ${isMe ? `<p><a href="#" data-page="settings">Edit Profile</a></p>` : ""}
+      <hr/>
+      <h3>Posts by ${user.username}</h3>
+      <div id="profile-posts">${renderPostsList(postsData.posts)}</div>
+    `;
+
+    if (!isMe) {
+      document.getElementById("follow-profile-btn").addEventListener("click", async (btn) => {
+        const b = document.getElementById("follow-profile-btn");
+        const { following } = await api("POST", `/users/${user.id}/follow`);
+        b.textContent = following ? "Unfollow" : "Follow";
+        if (following) currentUser.following.push(user.id);
+        else currentUser.following = currentUser.following.filter((id) => id !== user.id);
+      });
+      document.getElementById("message-profile-btn").addEventListener("click", () => {
+        navigate("messages", user.id);
+      });
+    }
+
+    if (isMe) {
+      document.querySelector("[data-page='settings']").addEventListener("click", (e) => {
+        e.preventDefault();
+        navigate("settings");
+      });
+    }
+
+    bindPostActions();
+  } catch (err) {
+    container.innerHTML = `<h2>Profile</h2><p>Error: ${err.message}</p>`;
+  }
+}
+
+// ========== NOTIFICATIONS ==========
+async function renderNotifications(container) {
+  container.innerHTML = "<h2>Notifications</h2><p>Loading...</p>";
+  try {
+    const { notifications } = await api("GET", "/notifications");
+    await api("POST", "/notifications/read");
+
+    container.innerHTML = `
+      <h2>Notifications</h2>
+      ${notifications.length === 0 ? "<p>No notifications.</p>" : ""}
+      ${notifications.map((n) => `
+        <p>
+          [${n.read ? "" : "<strong>NEW</strong> "}${n.type.toUpperCase()}]
+          <a href="#" class="profile-link" data-uid="${n.fromUserId}"><strong>${n.fromUsername}</strong></a>
+          ${notifText(n)}
+          &mdash; ${new Date(n.createdAt).toLocaleString()}
+        </p>
+      `).join("")}
+    `;
+
+    container.querySelectorAll(".profile-link").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        navigate("profile", el.dataset.uid);
+      });
+    });
+    container.querySelectorAll(".post-link").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        // Navigate to feed - full post view not implemented separately
+        navigate("feed");
+      });
+    });
+  } catch {
+    container.innerHTML = "<h2>Notifications</h2><p>Failed to load.</p>";
+  }
+}
+
+function notifText(n) {
+  if (n.type === "follow") return "started following you.";
+  if (n.type === "like") return `liked your <a href="#" class="post-link" data-id="${n.postId}">post</a>.`;
+  if (n.type === "comment") return `commented on your <a href="#" class="post-link" data-id="${n.postId}">post</a>.`;
+  if (n.type === "message") return "sent you a message.";
+  return "";
+}
+
+// ========== MESSAGES ==========
+async function renderMessages(container) {
+  container.innerHTML = "<h2>Messages</h2><p>Loading...</p>";
+  try {
+    const { conversations } = await api("GET", "/messages/conversations");
+
+    container.innerHTML = `
+      <h2>Messages</h2>
+      <h3>Conversations</h3>
+      ${conversations.length === 0 ? "<p>No conversations yet.</p>" : ""}
+      ${conversations.map((c) => `
+        <p>
+          <a href="#" class="conv-link" data-uid="${c.partnerId}"><strong>${c.partnerUsername}</strong></a>
+          &mdash; ${c.lastMessage ? escHtml(c.lastMessage.content.substring(0, 50)) : ""}
+        </p>
+      `).join("")}
+      <hr/>
+      <h3>New Message</h3>
+      <p>
+        To User ID: <input type="text" id="new-msg-uid" placeholder="Paste user ID" />
+        <button id="open-conv-btn">Open Conversation</button>
+      </p>
+      <div id="conversation-area"></div>
+    `;
+
+    container.querySelectorAll(".conv-link").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        openConversation(el.dataset.uid, container);
+      });
+    });
+
+    document.getElementById("open-conv-btn").addEventListener("click", () => {
+      const uid = document.getElementById("new-msg-uid").value.trim();
+      if (uid) openConversation(uid, container);
+    });
+
+    if (currentConversationId) {
+      openConversation(currentConversationId, container);
+    }
+  } catch {
+    container.innerHTML = "<h2>Messages</h2><p>Failed to load.</p>";
+  }
+}
+
+async function openConversation(userId, container) {
+  const area = document.getElementById("conversation-area");
+  area.innerHTML = "<p>Loading conversation...</p>";
+  try {
+    const [msgsData, userData] = await Promise.all([
+      api("GET", `/messages/${userId}`),
+      api("GET", `/users/${userId}`),
+    ]);
+    const partner = userData.user;
+
+    area.innerHTML = `
+      <h3>Conversation with ${partner.username}</h3>
+      <div id="msg-list">
+        ${msgsData.messages.map((m) => `
+          <p>
+            <strong>${m.fromId === currentUser.id ? "You" : partner.username}:</strong>
+            ${escHtml(m.content)}
+            <small>(${new Date(m.createdAt).toLocaleString()})</small>
+          </p>
+        `).join("") || "<p>No messages yet. Say hello!</p>"}
+      </div>
+      <form id="msg-form">
+        <input type="text" name="content" placeholder="Type a message..." size="40" required />
+        <button type="submit">Send</button>
+      </form>
+    `;
+
+    document.getElementById("msg-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const { message } = await api("POST", `/messages/${userId}`, { content: f.content.value });
+      f.reset();
+      const list = document.getElementById("msg-list");
+      list.insertAdjacentHTML("beforeend", `
+        <p>
+          <strong>You:</strong> ${escHtml(message.content)}
+          <small>(${new Date(message.createdAt).toLocaleString()})</small>
+        </p>
+      `);
+      list.scrollTop = list.scrollHeight;
+    });
+  } catch (err) {
+    area.innerHTML = `<p>Error: ${err.message}</p>`;
+  }
+}
+
+// ========== SETTINGS ==========
+async function renderSettings(container) {
+  container.innerHTML = "<h2>Settings</h2><p>Loading...</p>";
+  const { user } = await api("GET", "/me");
+
+  container.innerHTML = `
+    <h2>Settings</h2>
+    <h3>Edit Profile</h3>
+    <form id="settings-form">
+      <label>Bio: <textarea name="bio" rows="3" cols="40">${escHtml(user.bio)}</textarea></label><br/>
+      <label>Avatar URL: <input type="url" name="avatar" value="${escHtml(user.avatar)}" size="40" /></label><br/>
+      <button type="submit">Save Changes</button>
+    </form>
+    <p id="settings-msg"></p>
+    <hr/>
+    <h3>Account Info</h3>
+    <p>Username: <strong>${user.username}</strong></p>
+    <p>Email: <strong>${user.email}</strong></p>
+    <p>Member since: ${new Date(user.createdAt).toLocaleDateString()}</p>
+    <p>Followers: ${user.followers.length} | Following: ${user.following.length}</p>
+  `;
+
+  document.getElementById("settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const { user: updated } = await api("PUT", "/me", {
+        bio: f.bio.value,
+        avatar: f.avatar.value,
+      });
+      currentUser = { ...currentUser, bio: updated.bio, avatar: updated.avatar };
+      document.getElementById("settings-msg").textContent = "Saved!";
+    } catch (err) {
+      document.getElementById("settings-msg").textContent = err.message;
+    }
+  });
+}
+
+// ========== UTILS ==========
+function escHtml(str) {
+  if (!str) return "";
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// ========== START ==========
+init();
+</script>
+</body>
+</html>
